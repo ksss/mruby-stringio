@@ -23,6 +23,7 @@ original is https://github.com/ruby/ruby/blob/trunk/ext/stringio/stringio.c
 #define FMODE_READWRITE             (FMODE_READABLE|FMODE_WRITABLE)
 #define FMODE_BINMODE               0x0004
 #define FMODE_APPEND                0x0040
+#define FMODE_TRUNC                 0x0800
 
 #define stringio_iv_get(name) mrb_iv_get(mrb, self, MRB_IVSYM(name))
 #define E_IOERROR (mrb_class_get(mrb, "IOError"))
@@ -139,7 +140,7 @@ modestr_fmode(mrb_state *mrb, const char *modestr)
       fmode |= FMODE_READABLE;
       break;
     case 'w':
-      fmode |= FMODE_WRITABLE;
+      fmode |= FMODE_WRITABLE | FMODE_TRUNC;
       break;
     case 'a':
       fmode |= FMODE_WRITABLE | FMODE_APPEND;
@@ -224,6 +225,11 @@ strio_init(mrb_state *mrb, mrb_value self, mrb_int argc, mrb_value *argv)
 
   if (argc == 2 && (flags & FMODE_WRITABLE) && MRB_FROZEN_P(mrb_str_ptr(string))) {
     mrb_syserr_fail(mrb, EACCES, 0);
+  }
+  if (flags & FMODE_TRUNC) {
+    /* "w" empties the string, as it truncates a file */
+    mrb_str_resize(mrb, string, 0);
+    flags &= ~FMODE_TRUNC;
   }
 
   ptr = (struct StringIO*)DATA_PTR(self);
@@ -422,6 +428,49 @@ stringio_read(mrb_state *mrb, mrb_value self)
   }
   ptr->pos += RSTRING_LEN(rstr);
   return rstr;
+}
+
+static mrb_value
+stringio_truncate(mrb_state *mrb, mrb_value self)
+{
+  mrb_int len, olen;
+  mrb_value string;
+  mrb_int flags;
+
+  StringIO(self);
+  mrb_get_args(mrb, "i", &len);
+  flags = mrb_fixnum(stringio_iv_get(flags));
+  if ((flags & FMODE_WRITABLE) != FMODE_WRITABLE)
+    mrb_raise(mrb, E_IOERROR, "not opened for writing");
+  if (len < 0) {
+    mrb_syserr_fail(mrb, EINVAL, "negative length");
+  }
+  check_modifiable(mrb, self);
+  string = stringio_iv_get(string);
+  olen = RSTRING_LEN(string);
+  mrb_str_resize(mrb, string, len);
+  if (len > olen) {
+    memset(RSTRING_PTR(string) + olen, 0, len - olen);
+  }
+  return mrb_fixnum_value(0);
+}
+
+/* An Integer writes its low byte, a String its first character */
+static mrb_value
+stringio_putc(mrb_state *mrb, mrb_value self)
+{
+  mrb_value obj, str;
+
+  mrb_get_args(mrb, "o", &obj);
+  if (mrb_string_p(obj)) {
+    str = mrb_str_substr(mrb, obj, 0, 1);
+  }
+  else {
+    char c = (char)(mrb_int(mrb, obj) & 0xff);
+    str = mrb_str_new(mrb, &c, 1);
+  }
+  mrb_funcall(mrb, self, "write", 1, str);
+  return obj;
 }
 
 static mrb_value
@@ -670,6 +719,8 @@ mrb_mruby_stringio_gem_init(mrb_state* mrb)
   mrb_define_method(mrb, stringio, "eof?", stringio_eof_p, MRB_ARGS_NONE());
   mrb_define_alias(mrb, stringio, "eof", "eof?");
   mrb_define_method(mrb, stringio, "reopen", stringio_reopen, MRB_ARGS_ANY());
+  mrb_define_method(mrb, stringio, "truncate", stringio_truncate, MRB_ARGS_REQ(1));
+  mrb_define_method(mrb, stringio, "putc", stringio_putc, MRB_ARGS_REQ(1));
 
   struct RClass *io = mrb_define_class(mrb, "IO", mrb->object_class);
   /* Set I/O position from the beginning */

@@ -73,13 +73,19 @@ end
 
 assert 'StringIO.open' do
   ret = []
-  strio = StringIO.open("foo") do |io|
+  value = StringIO.open("foo") do |io|
     ret << io
+    :value
   end
+  assert_equal :value, value
+  strio = ret[0]
   assert_kind_of StringIO, strio
-  assert_true strio.equal?(ret[0])
   assert_true strio.closed?
   assert_equal nil, strio.string
+
+  strio = StringIO.open("foo")
+  assert_false strio.closed?
+  assert_equal "foo", strio.read
 end
 
 assert 'StringIO#rewind' do
@@ -415,4 +421,71 @@ assert 'StringIO#ungetc' do
 
   s = StringIO.new("").freeze
   assert_raise(FrozenError) {s.ungetc("x")}
+end
+
+assert 'StringIO#write with objects' do
+  strio = StringIO.new
+  assert_equal 3, strio.write("ab", 1, nil)
+  assert_equal "ab1", strio.string
+  assert_equal 0, strio.write
+end
+
+assert 'StringIO#<<' do
+  strio = StringIO.new
+  assert_true strio.equal?(strio << "a" << 1)
+  assert_equal "a1", strio.string
+end
+
+assert 'StringIO#puts with arrays' do
+  strio = StringIO.new
+  assert_nil strio.puts([["a", nil], []], nil)
+  assert_equal "a\n\n\n", strio.string
+  strio = StringIO.new
+  strio.puts([])
+  assert_equal "", strio.string
+end
+
+assert 'StringIO#printf' do
+  strio = StringIO.new
+  assert_nil strio.printf("%s-%d", "x", 3)
+  assert_equal "x-3", strio.string
+end
+
+assert 'StringIO#putc' do
+  strio = StringIO.new
+  assert_equal "xy", strio.putc("xy")
+  assert_equal 321, strio.putc(321)
+  assert_equal "xA", strio.string
+end
+
+assert 'StringIO.new with "w" truncates' do
+  s = "abc"
+  strio = StringIO.new(s, "w")
+  assert_equal "", s
+  assert_equal 0, strio.pos
+  assert_equal "abc", StringIO.new("abc", "a+").string
+end
+
+assert 'StringIO#string=' do
+  strio = StringIO.new("ab\nc")
+  strio.gets
+  assert_equal "cd", (strio.string = "cd")
+  assert_equal 0, strio.pos
+  assert_equal 0, strio.lineno
+  assert_equal "cd", strio.read
+  strio.string = "ef".freeze
+  assert_raise(IOError) { strio.write("x") }
+  assert_equal "ef", strio.read
+end
+
+assert 'StringIO#truncate' do
+  strio = StringIO.new("abcd")
+  strio.read(1)
+  assert_equal 0, strio.truncate(2)
+  assert_equal "ab", strio.string
+  assert_equal 1, strio.pos
+  strio.truncate(4)
+  assert_equal "ab\0\0", strio.string
+  assert_raise(StandardError) { strio.truncate(-1) }
+  assert_raise(IOError) { StringIO.new("ab", "r").truncate(0) }
 end
