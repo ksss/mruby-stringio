@@ -61,7 +61,8 @@ end
 assert 'StringIO#close' do
   strio = StringIO.new
   assert_nil strio.close
-  assert_raise(IOError){ strio.close }
+  # closing again does nothing, as in CRuby since 2.3
+  assert_nil strio.close
 end
 
 assert 'StringIO#closed?' do
@@ -592,4 +593,43 @@ assert 'StringIO#ungetbyte' do
   strio.ungetbyte(65)
   assert_equal "Abc", strio.read
   assert_nil StringIO.new("bc").ungetbyte(nil)
+end
+
+assert 'StringIO#close_read' do
+  strio = StringIO.new("a")
+  assert_nil strio.close_read
+  assert_true strio.closed_read?
+  assert_false strio.closed_write?
+  assert_false strio.closed?
+  assert_raise(IOError) { strio.read }
+  assert_equal 1, strio.write("x")
+  assert_nil strio.close_read
+  assert_raise(IOError) { StringIO.new("a", "w").close_read }
+  assert_true StringIO.new("a", "w").closed_read?
+end
+
+assert 'StringIO#close_write' do
+  strio = StringIO.new("a")
+  assert_nil strio.close_write
+  assert_true strio.closed_write?
+  assert_false strio.closed?
+  assert_raise(IOError) { strio.write("x") }
+  assert_equal "a", strio.read
+  strio.close_read
+  assert_true strio.closed?
+  assert_raise(IOError) { StringIO.new("a", "r").close_write }
+end
+
+assert 'StringIO#external_encoding' do
+  utf8 = Object.const_defined?(:Encoding) ? Encoding::UTF_8 : nil
+  binary = Object.const_defined?(:Encoding) ? Encoding::BINARY : nil
+  strio = StringIO.new("ab")
+  assert_equal utf8, strio.external_encoding
+  assert_nil strio.internal_encoding
+  assert_true strio.set_encoding(binary).equal?(strio)
+  assert_equal binary, strio.external_encoding
+  strio.set_encoding(nil)
+  assert_equal utf8, strio.external_encoding
+  assert_true strio.binmode.equal?(strio)
+  assert_equal binary, strio.external_encoding
 end
