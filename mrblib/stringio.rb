@@ -201,6 +201,66 @@ class StringIO
   end
   alias each_line each
 
+  alias_method :__close, :close
+  private :__close
+
+  # Closing again does nothing, as in CRuby since 2.3.
+  def close
+    __close unless closed?
+    nil
+  end
+
+  def close_read
+    unless closed_read?
+      @flags &= ~READABLE
+      @closed_read = true
+      return nil
+    end
+    return nil if @closed_read || closed?
+    raise IOError, "closing non-duplex IO for reading"
+  end
+
+  def close_write
+    unless closed_write?
+      @flags &= ~WRITABLE
+      @closed_write = true
+      return nil
+    end
+    return nil if @closed_write || closed?
+    raise IOError, "closing non-duplex IO for writing"
+  end
+
+  def closed_read?
+    (@flags & READABLE) == 0
+  end
+
+  def closed_write?
+    (@flags & WRITABLE) == 0
+  end
+
+  # Encoding::UTF_8 unless set_encoding or binmode said otherwise; nil
+  # where there is no Encoding (mruby-encoding)
+  def external_encoding
+    enc = @external_encoding
+    return enc if enc
+    Object.const_defined?(:Encoding) ? Encoding::UTF_8 : nil
+  end
+
+  def internal_encoding
+    nil
+  end
+
+  # Takes the external encoding; nil is the default one again.
+  def set_encoding(ext, int = nil, opt = nil)
+    @external_encoding = ext
+    self
+  end
+
+  def binmode
+    @external_encoding = Object.const_defined?(:Encoding) ? Encoding::BINARY : nil
+    self
+  end
+
   def fileno
     nil
   end
