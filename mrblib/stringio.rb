@@ -120,10 +120,60 @@ class StringIO
     str
   end
 
+  alias_method :readpartial, :sysread
+
   def readchar
     c = getc
     raise EOFError, 'end of file reached' if c.nil?
     c
+  end
+
+  def readbyte
+    b = getbyte
+    raise EOFError, 'end of file reached' if b.nil?
+    b
+  end
+
+  alias_method :__gets, :gets
+  private :__gets
+
+  # As gets of the C side (a separator, a limit or both), and with chomp
+  # the line comes without its separator. The options are a trailing Hash,
+  # not keyword arguments, for mruby 2, which does not tell them from
+  # *args.
+  def gets(*args)
+    __line(args, __chomp_option(args))
+  end
+
+  def readline(*args)
+    line = __line(args, __chomp_option(args))
+    raise EOFError, 'end of file reached' if line.nil?
+    line
+  end
+
+  def readlines(*args)
+    chomp = __chomp_option(args)
+    lines = []
+    while line = __line(args, chomp)
+      lines << line
+    end
+    lines
+  end
+
+  def each_char(&block)
+    return to_enum(:each_char) unless block
+    while c = getc
+      block.call(c)
+    end
+    self
+  end
+
+  def each_byte(&block)
+    return to_enum(:each_byte) unless block
+    while b = getbyte
+      block.call(b)
+    end
+    self
   end
 
   def ungetc(str)
@@ -142,10 +192,12 @@ class StringIO
   end
 
   def each(*args, &block)
-    return to_enum :each unless block
-    while line = gets(*args)
+    return to_enum(:each, *args) unless block
+    chomp = __chomp_option(args)
+    while line = __line(args, chomp)
       block.call(line)
     end
+    self
   end
   alias each_line each
 
@@ -154,6 +206,23 @@ class StringIO
   end
 
   private
+
+  # The next line, as gets(*args) of the C side reads it, without its
+  # separator when chomp. (mruby 2.1 appends to the Array of a call like
+  # m(*args, x), so the options are not passed on that way.)
+  def __line(args, chomp)
+    line = __gets(*args)
+    return line unless chomp && line
+    sep = (args.empty? || args[0].is_a?(Integer)) ? DEFAULT_RS : args[0]
+    return line if sep.nil?
+    sep == DEFAULT_RS ? line.chomp : line.chomp(sep)
+  end
+
+  # Takes the options Hash off the end of args: its chomp
+  def __chomp_option(args)
+    return false unless args.last.is_a?(Hash)
+    args.pop[:chomp] ? true : false
+  end
 
   # StringIO.open lets go of the string after its block
   def __release
