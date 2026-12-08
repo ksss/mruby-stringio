@@ -11,19 +11,54 @@ class StringIO
   DEFAULT_RS = "\n"
 
   class << self
-    def open(string = "", mode = "r+", &block)
-      instance = new string, mode
-      block.call instance if block
-      instance
-    ensure
-      instance.string = nil
-      instance.close unless instance.closed?
+    # Without a block, the same as new. With one, the value of the block,
+    # and the StringIO is closed and lets go of its string after it.
+    def open(*args, &block)
+      instance = new(*args)
+      return instance unless block
+      begin
+        block.call instance
+      ensure
+        instance.close unless instance.closed?
+        instance.__send__(:__release)
+      end
     end
   end
 
-  attr_accessor :string
+  attr_reader :string
+
+  # Reads and writes str from its start; a frozen str is read only.
+  def string=(str)
+    raise TypeError, "no implicit conversion of #{str.class} into String" unless str.is_a?(String)
+    self.pos = 0
+    self.lineno = 0
+    @flags = str.frozen? ? READABLE : READWRITE
+    @string = str
+  end
 
   alias_method :tell, :pos
+
+  alias_method :__write, :write
+  private :__write
+
+  # Writes each object as a String, and answers the number of bytes.
+  def write(*objs)
+    n = 0
+    objs.each do |obj|
+      n += __write(obj)
+    end
+    n
+  end
+
+  def <<(obj)
+    write obj
+    self
+  end
+
+  def printf(format_string, *args)
+    write format(format_string, *args)
+    nil
+  end
 
   def print(*strings)
     strings.each do |string|
@@ -40,11 +75,7 @@ class StringIO
     end
 
     strings.each do |string|
-      str = string.to_s
-      write str
-      if str.length == 0 || str[str.length-1] != DEFAULT_RS
-        write DEFAULT_RS
-      end
+      __puts(string)
     end
     nil
   end
@@ -121,6 +152,30 @@ class StringIO
   def fileno
     nil
   end
+
+  private
+
+  # StringIO.open lets go of the string after its block
+  def __release
+    @string = nil
+  end
+
+  # An Array puts each of its elements, and an empty one nothing.
+  def __puts(obj)
+    if obj.is_a?(Array)
+      obj.each do |o|
+        __puts(o)
+      end
+      return
+    end
+    str = obj.to_s
+    write str
+    if str.length == 0 || str[str.length-1] != DEFAULT_RS
+      write DEFAULT_RS
+    end
+  end
+
+  public
 
   def tty?
     false
