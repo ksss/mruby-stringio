@@ -489,3 +489,107 @@ assert 'StringIO#truncate' do
   assert_raise(StandardError) { strio.truncate(-1) }
   assert_raise(IOError) { StringIO.new("ab", "r").truncate(0) }
 end
+
+assert 'StringIO#getc by character' do
+  strio = StringIO.new("\xE3\x81\x82b")
+  assert_equal "\xE3\x81\x82", strio.getc
+  assert_equal 3, strio.pos
+  assert_equal "b", strio.getc
+  assert_nil strio.getc
+  # a byte that does not start a whole character is one
+  strio = StringIO.new("\xE3\x81b")
+  assert_equal "\xE3", strio.getc
+  assert_equal "\x81", strio.getc
+  assert_equal "b", strio.getc
+end
+
+assert 'StringIO#getbyte and #readbyte' do
+  strio = StringIO.new("ab")
+  assert_equal 97, strio.getbyte
+  assert_equal 98, strio.readbyte
+  assert_nil strio.getbyte
+  assert_raise(EOFError) { strio.readbyte }
+end
+
+assert 'StringIO#each_char and #each_byte' do
+  strio = StringIO.new("a\xE3\x81\x82")
+  assert_equal ["a", "\xE3\x81\x82"], strio.each_char.to_a
+  strio = StringIO.new("ab")
+  assert_equal [97, 98], strio.each_byte.to_a
+  ret = []
+  strio.rewind
+  assert_true strio.each_char { |c| ret << c }.equal?(strio)
+  assert_equal ["a", "b"], ret
+end
+
+assert 'StringIO#gets with chomp' do
+  strio = StringIO.new("a\r\nb\n")
+  assert_equal "a", strio.gets(chomp: true)
+  assert_equal "b", strio.gets(chomp: true)
+  assert_nil strio.gets(chomp: true)
+  assert_equal "a", StringIO.new("a,b").gets(",", chomp: true)
+  assert_equal "a\n\n", StringIO.new("a\n\n").gets(nil, chomp: true)
+end
+
+assert 'StringIO#gets with a limit' do
+  strio = StringIO.new("abc\nd")
+  assert_equal "ab", strio.gets(2)
+  assert_equal "c\n", strio.gets(5)
+  assert_equal "d", strio.gets
+  # a limit inside a character takes the whole character
+  assert_equal "\xE3\x81\x82", StringIO.new("\xE3\x81\x82\xE3\x81\x84").gets(1)
+end
+
+assert 'StringIO#each_line with arguments' do
+  assert_equal ["ab", "cd"], StringIO.new("abcd").each_line(2).to_a
+  assert_equal ["ab", ",", "cd"], StringIO.new("ab,cd").each_line(",", 2).to_a
+  assert_equal ["a", "b"], StringIO.new("a\nb\n").each_line(chomp: true).to_a
+  strio = StringIO.new("a")
+  assert_true strio.each_line {}.equal?(strio)
+end
+
+assert 'StringIO#readline' do
+  strio = StringIO.new("a\nb\nc")
+  assert_equal "a\n", strio.readline
+  assert_equal "b", strio.readline(chomp: true)
+  assert_equal "c", strio.readline
+  assert_equal 3, strio.lineno
+  assert_raise(EOFError) { strio.readline }
+end
+
+assert 'StringIO#readlines' do
+  assert_equal ["a\n", "b\n"], StringIO.new("a\nb\n").readlines
+  assert_equal ["a,", "b"], StringIO.new("a,b").readlines(",")
+  assert_equal ["ab", "c\n", "d"], StringIO.new("abc\nd").readlines(2)
+  assert_equal ["a", "b"], StringIO.new("a\r\nb\n").readlines(chomp: true)
+  strio = StringIO.new("a\nb")
+  strio.readlines
+  assert_equal 2, strio.lineno
+end
+
+assert 'StringIO#readpartial' do
+  strio = StringIO.new("abc")
+  assert_equal "ab", strio.readpartial(2)
+  assert_equal "c", strio.readpartial(10)
+  assert_raise(EOFError) { strio.readpartial(1) }
+  assert_equal "", StringIO.new("").readpartial(0)
+  buf = "zz"
+  assert_equal "ab", StringIO.new("abc").readpartial(2, buf)
+  assert_equal "ab", buf
+end
+
+assert 'StringIO#ungetbyte' do
+  strio = StringIO.new("bc")
+  strio.getc
+  assert_nil strio.ungetbyte(65)
+  assert_equal "Ac", strio.read
+  assert_equal "Ac", strio.string
+  strio = StringIO.new("bc")
+  strio.getc
+  strio.ungetbyte("xy")
+  assert_equal "xyc", strio.read
+  strio = StringIO.new("bc")
+  strio.ungetbyte(65)
+  assert_equal "Abc", strio.read
+  assert_nil StringIO.new("bc").ungetbyte(nil)
+end

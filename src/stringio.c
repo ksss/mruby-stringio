@@ -508,6 +508,26 @@ stringio_write(mrb_state *mrb, mrb_value self)
   return mrb_fixnum_value(len);
 }
 
+/* The bytes of the UTF-8 character at p, as CRuby reads it: a byte that
+   does not start a whole character is one by itself */
+static mrb_int
+utf8_char_len(const char *p, const char *e)
+{
+  unsigned char c = (unsigned char)*p;
+  mrb_int len, i;
+
+  if (c < 0xc0) return 1;
+  else if (c < 0xe0) len = 2;
+  else if (c < 0xf0) len = 3;
+  else if (c < 0xf8) len = 4;
+  else return 1;
+  if (e - p < len) return 1;
+  for (i = 1; i < len; i++) {
+    if (((unsigned char)p[i] & 0xc0) != 0x80) return 1;
+  }
+  return len;
+}
+
 static mrb_value
 stringio_getc(mrb_state *mrb, mrb_value self)
 {
@@ -523,9 +543,79 @@ stringio_getc(mrb_state *mrb, mrb_value self)
     return mrb_nil_value();
   }
 
-  ret = mrb_str_new(mrb, RSTRING_PTR(string) + ptr->pos, 1);
-  ptr->pos += 1;
+  {
+    const char *p = RSTRING_PTR(string) + ptr->pos;
+    mrb_int len = utf8_char_len(p, RSTRING_PTR(string) + RSTRING_LEN(string));
+    ret = mrb_str_new(mrb, p, len);
+    ptr->pos += len;
+  }
   return ret;
+}
+
+static mrb_value
+stringio_getbyte(mrb_state *mrb, mrb_value self)
+{
+  struct StringIO *ptr = StringIO(self);
+  mrb_value string = stringio_iv_get(string);
+  mrb_int flags = mrb_fixnum(stringio_iv_get(flags));
+  unsigned char c;
+
+  if ((flags & FMODE_READABLE) == 0)
+    mrb_raise(mrb, E_IOERROR, "not opened for reading");
+  if (ptr->pos >= RSTRING_LEN(string)) {
+    return mrb_nil_value();
+  }
+  c = (unsigned char)RSTRING_PTR(string)[ptr->pos];
+  ptr->pos += 1;
+  return mrb_fixnum_value(c);
+}
+
+/* Pushes back a byte (an Integer) or the bytes of a String, which the
+   next read reads first: the bytes before the position are overwritten,
+   and the string grows at its start when there are fewer of them. */
+static mrb_value
+stringio_ungetbyte(mrb_state *mrb, mrb_value self)
+{
+  struct StringIO *ptr = StringIO(self);
+  mrb_value obj, string;
+  mrb_int flags = mrb_fixnum(stringio_iv_get(flags));
+  const char *buf;
+  char c;
+  mrb_int len, slen, pos;
+
+  mrb_get_args(mrb, "o", &obj);
+  if (mrb_nil_p(obj)) return mrb_nil_value();
+  if ((flags & FMODE_READABLE) == 0)
+    mrb_raise(mrb, E_IOERROR, "not opened for reading");
+  check_modifiable(mrb, self);
+  if (mrb_fixnum_p(obj)) {
+    c = (char)(mrb_fixnum(obj) & 0xff);
+    buf = &c;
+    len = 1;
+  }
+  else {
+    obj = mrb_string_type(mrb, obj);
+    buf = RSTRING_PTR(obj);
+    len = RSTRING_LEN(obj);
+  }
+  if (len == 0) return mrb_nil_value();
+  string = stringio_iv_get(string);
+  slen = RSTRING_LEN(string);
+  pos = ptr->pos;
+  if (pos > slen) pos = slen;
+  mrb_str_modify(mrb, mrb_str_ptr(string));
+  if (len <= pos) {
+    memcpy(RSTRING_PTR(string) + pos - len, buf, len);
+    ptr->pos = pos - len;
+  }
+  else {
+    mrb_value bytes = mrb_str_new(mrb, buf, len);
+    mrb_str_resize(mrb, string, slen - pos + len);
+    memmove(RSTRING_PTR(string) + len, RSTRING_PTR(string) + pos, slen - pos);
+    memcpy(RSTRING_PTR(string), RSTRING_PTR(bytes), len);
+    ptr->pos = 0;
+  }
+  return mrb_nil_value();
 }
 
 static mrb_value
@@ -578,7 +668,10 @@ stringio_gets(mrb_state *mrb, mrb_value self)
   e = s + RSTRING_LEN(string);
   s += ptr->pos;
   if (limit > 0 && s + limit < e) {
+    const char *end = e;
     e = s + limit;
+    /* the whole of the character the limit falls in */
+    while (e < end && ((unsigned char)*e & 0xc0) == 0x80) e++;
   }
   if (mrb_nil_p(str)) {
     str = strio_substr(mrb, self, ptr->pos, e - s);
@@ -721,6 +814,8 @@ mrb_mruby_stringio_gem_init(mrb_state* mrb)
   mrb_define_method(mrb, stringio, "reopen", stringio_reopen, MRB_ARGS_ANY());
   mrb_define_method(mrb, stringio, "truncate", stringio_truncate, MRB_ARGS_REQ(1));
   mrb_define_method(mrb, stringio, "putc", stringio_putc, MRB_ARGS_REQ(1));
+  mrb_define_method(mrb, stringio, "getbyte", stringio_getbyte, MRB_ARGS_NONE());
+  mrb_define_method(mrb, stringio, "ungetbyte", stringio_ungetbyte, MRB_ARGS_REQ(1));
 
   struct RClass *io = mrb_define_class(mrb, "IO", mrb->object_class);
   /* Set I/O position from the beginning */
