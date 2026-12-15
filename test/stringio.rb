@@ -633,3 +633,64 @@ assert 'StringIO#external_encoding' do
   assert_true strio.binmode.equal?(strio)
   assert_equal binary, strio.external_encoding
 end
+
+# The largest Integer a position can be, found without naming it: an
+# Integer one bit wider overflows, turns into a Float or leaves the native
+# range, depending on the mruby that runs this.
+def stringio_max_pos
+  max = 1
+  begin
+    62.times do
+      n = max * 2 + 1
+      break unless n.is_a?(Integer)
+      StringIO.new.seek(n)
+      max = n
+    end
+  rescue StandardError
+  end
+  max
+end
+
+assert 'StringIO#read with arguments of the wrong type' do
+  strio = StringIO.new("abc")
+  assert_raise(TypeError) { strio.read(2, 5) }
+  assert_raise(TypeError) { strio.read(2, :sym) }
+  assert_raise(TypeError) { strio.read("x") }
+  assert_equal 0, strio.pos
+  assert_equal "ab", strio.read(2)
+end
+
+assert 'StringIO#seek with a whence of the wrong type' do
+  strio = StringIO.new("abc")
+  assert_raise(TypeError) { strio.seek(0, "x") }
+  assert_equal 0, strio.pos
+end
+
+assert 'StringIO#write at a position where the end overflows' do
+  max = stringio_max_pos
+  strio = StringIO.new("abc")
+  strio.seek(max)
+  assert_raise(ArgumentError) { strio.write("xy") }
+  assert_equal "abc", strio.string
+end
+
+assert 'StringIO#seek to a position that overflows' do
+  max = stringio_max_pos
+  strio = StringIO.new("abc")
+  strio.seek(max)
+  pos = strio.pos
+  assert_raise(StandardError) { strio.seek(max, IO::SEEK_CUR) }
+  assert_equal pos, strio.pos
+  strio.seek(1)
+  assert_raise(StandardError) { strio.seek(max, IO::SEEK_END) }
+  assert_equal 1, strio.pos
+end
+
+assert 'StringIO#lineno at the largest Integer' do
+  max = stringio_max_pos
+  strio = StringIO.new("a\nb\n")
+  strio.lineno = max
+  assert_equal "a\n", strio.gets
+  assert_equal "b\n", strio.gets
+  assert_kind_of Integer, strio.lineno
+end
