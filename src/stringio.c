@@ -178,12 +178,15 @@ strio_substr(mrb_state *mrb, mrb_value self, long pos, long len)
 }
 
 static void
-strio_extend(mrb_state *mrb, mrb_value self, long pos, long len)
+strio_extend(mrb_state *mrb, mrb_value self, mrb_int pos, mrb_int len)
 {
-  long olen;
+  mrb_int olen;
   mrb_value string = stringio_iv_get(string);
 
   olen = RSTRING_LEN(string);
+  if (len > MRB_INT_MAX - pos) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "string size too big");
+  }
   if (pos + len > olen) {
     mrb_str_resize(mrb, string, pos + len);
     if (pos > olen)
@@ -385,11 +388,15 @@ stringio_read(mrb_state *mrb, mrb_value self)
   switch (argc) {
     case 2:
       if (!mrb_nil_p(rstr)) {
+        rstr = mrb_string_type(mrb, rstr);
         mrb_str_modify(mrb, mrb_str_ptr(rstr));
       }
       /* fall through */
     case 1:
       if (!mrb_nil_p(rlen)) {
+        if (!mrb_fixnum_p(rlen)) {
+          mrb_raise(mrb, E_TYPE_ERROR, "length must be an Integer");
+        }
         clen = mrb_fixnum(rlen);
         if (clen < 0) {
           mrb_raisef(mrb, E_ARGUMENT_ERROR, "negative length %S given", rlen);
@@ -719,7 +726,8 @@ stringio_gets(mrb_state *mrb, mrb_value self)
     str = strio_substr(mrb, self, ptr->pos, e - s);
   }
   ptr->pos = e - RSTRING_PTR(string);
-  ptr->lineno++;
+  /* wraps as CRuby's does; a signed overflow is undefined in C */
+  ptr->lineno = (ptr->lineno == MRB_INT_MAX) ? MRB_INT_MIN : ptr->lineno + 1;
   return str;
 }
 
@@ -728,7 +736,7 @@ stringio_seek(mrb_state *mrb, mrb_value self)
 {
   struct StringIO *ptr = StringIO(self);
   mrb_value whence = mrb_nil_value();
-  mrb_int offset = 0;
+  mrb_int offset = 0, base = 0;
   mrb_value string = stringio_iv_get(string);
   mrb_int flags = mrb_fixnum(stringio_iv_get(flags));
 
@@ -736,18 +744,25 @@ stringio_seek(mrb_state *mrb, mrb_value self)
   if ((flags & FMODE_READWRITE) == 0) {
     mrb_raise(mrb, E_IOERROR, "closed stream");
   }
+  if (!mrb_nil_p(whence) && !mrb_fixnum_p(whence)) {
+    mrb_raise(mrb, E_TYPE_ERROR, "whence must be an Integer");
+  }
   switch (mrb_nil_p(whence) ? 0 : mrb_fixnum(whence)) {
     case SEEK_SET:
       break;
     case SEEK_CUR:
-      offset += ptr->pos;
+      base = ptr->pos;
       break;
     case SEEK_END:
-      offset += RSTRING_LEN(string);
+      base = RSTRING_LEN(string);
       break;
     default:
       mrb_syserr_fail(mrb, EINVAL, "invalid whence");
   }
+  if (offset > MRB_INT_MAX - base) {
+    mrb_syserr_fail(mrb, EINVAL, 0);
+  }
+  offset += base;
   if (offset < 0) {
     mrb_syserr_fail(mrb, EINVAL, 0);
   }
